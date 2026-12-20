@@ -10,6 +10,7 @@ app/routes/chat.py – Talk to the multi-agent system and manage conversations.
   POST   /api/threads/{id}/stop    – stop the turn the agents are working on
 """
 
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -53,8 +54,19 @@ async def chat_stream(body: ChatRequest, request: Request, user: FirebaseUser = 
     queue = run_turn_detached(graph, user.uid, body.message.strip(), body.thread_id, body.agent, attachments)
 
     async def events():
-        while (event := await queue.get()) is not None:
-            yield f"data: {json.dumps(jsonable_encoder(event))}\n\n"
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=10.0)
+                except asyncio.TimeoutError:
+                    # Keep the HTTP connection alive across proxies while agents/LLMs work
+                    yield ": keepalive\n\n"
+                    continue
+                if event is None:
+                    break
+                yield f"data: {json.dumps(jsonable_encoder(event))}\n\n"
+        except asyncio.CancelledError:
+            return
 
     return StreamingResponse(
         events(),

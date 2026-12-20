@@ -113,17 +113,34 @@ export async function streamChat({ message, threadId, agent, documentIds = [] },
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let boundary;
-    while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-      const raw = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      const line = raw.split('\n').find((l) => l.startsWith('data: '));
+  const flushEvents = () => {
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() ?? '';
+    for (const raw of parts) {
+      const line = raw.split(/\r?\n/).find((l) => l.startsWith('data: '));
       if (line) onEvent(JSON.parse(line.slice(6)));
     }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          buffer += '\n\n';
+          flushEvents();
+        }
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      flushEvents();
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    const streamErr = new Error('Connection lost while streaming the response. Please try again.');
+    streamErr.isStreamDrop = true;
+    throw streamErr;
   }
 }
 

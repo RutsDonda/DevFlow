@@ -137,6 +137,7 @@ const Chat = () => {
 
   const send = async (text) => {
     const startedIn = loadedThreadRef.current;
+    let activeThreadId = startedIn;
     const sent = attachments.filter((a) => a.status === 'ready');
     const meta = sent.map(({ doc }) => ({ id: doc.id, filename: doc.filename, content_type: doc.content_type, size_bytes: doc.size_bytes }));
     setAttachments([]);
@@ -146,14 +147,36 @@ const Chat = () => {
     const controller = new AbortController();
     abortRef.current = controller;
     let finished = false;
+    let receivedError = false;
 
     try {
       await streamChat({ message: text, threadId: startedIn, agent: mode.agent, documentIds: meta.map((m) => m.id) }, (ev) => {
+        if (ev.type === 'thread') activeThreadId = ev.thread.id;
         if (ev.type === 'done') finished = true;
+        if (ev.type === 'error') receivedError = true;
         handleEvent(ev);
       }, controller.signal);
+
+      // If the stream closed cleanly without a `done` or `error` event, check if the server saved the turn
+      if (!finished && !receivedError && activeThreadId) {
+        const latest = await threadAPI.get(activeThreadId).catch(() => null);
+        if (latest?.messages?.length && latest.messages[latest.messages.length - 1].role === 'assistant') {
+          setMessages(latest.messages);
+          finished = true;
+        }
+      }
     } catch (err) {
-      if (err.name !== 'AbortError') toast.error(err.message);
+      if (err.name !== 'AbortError') {
+        if (err.isStreamDrop && activeThreadId) {
+          // Backend turns continue in run_turn_detached even if the SSE connection drops
+          const latest = await threadAPI.get(activeThreadId).catch(() => null);
+          if (latest?.messages?.length && latest.messages[latest.messages.length - 1].role === 'assistant') {
+            setMessages(latest.messages);
+            finished = true;
+          }
+        }
+        if (!finished) toast.error(err.message);
+      }
     } finally {
       abortRef.current = null;
       setRun(null);

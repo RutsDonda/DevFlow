@@ -61,8 +61,18 @@ def col(name: str) -> AsyncCollection:
 
 
 async def connect_mongo() -> None:
-    mongo.client = AsyncMongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=8000, tz_aware=True)
-    mongo.sync_client = MongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=8000, tz_aware=True)
+    kwargs: dict = {"serverSelectionTimeoutMS": 8000, "tz_aware": True}
+    uri = settings.mongodb_uri
+    if ("mongodb+srv://" in uri or "tls=true" in uri.lower() or "ssl=true" in uri.lower()) and "tlscafile" not in uri.lower():
+        try:
+            import certifi
+
+            kwargs["tlsCAFile"] = certifi.where()
+        except ImportError:
+            pass
+
+    mongo.client = AsyncMongoClient(uri, **kwargs)
+    mongo.sync_client = MongoClient(uri, **kwargs)
     mongo.db = mongo.client[settings.database_name]
     await mongo.client.admin.command("ping")
     logger.info("MongoDB connected (db=%s)", settings.database_name)
