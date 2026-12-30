@@ -48,3 +48,7 @@ python_backend/legacy_flask/
 frontend/legacy_components/
 
 .vercel
+
+# Documents
+*.docx
+*.pdf
